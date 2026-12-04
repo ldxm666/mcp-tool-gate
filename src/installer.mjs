@@ -308,6 +308,8 @@ export function applyInstallAntigravity(options = {}) {
 
 /**
  * Install ToolGate into Codex `~/.codex/config.toml`.
+ * When `solo: true`, sets `enabled = false` on other `[mcp_servers.<name>]`
+ * entries (preserving Codex internal `node_repl`/`cua_repl` and `keepIds`).
  */
 export function applyInstallCodex(options = {}) {
   const home = getHomeDir();
@@ -316,13 +318,70 @@ export function applyInstallCodex(options = {}) {
     throw new Error(`Codex config.toml not found: ${filePath}`);
   }
   const backupPath = backupHostFile(filePath, options.backupDir, 'codex');
-  let raw = fs.readFileSync(filePath, 'utf8');
+  const raw = fs.readFileSync(filePath, 'utf8');
+  const lines = raw.split(/\r?\n/);
 
-  const already = /\[mcp_servers\.toolgate\]/.test(raw);
+  const keepSet = new Set(['toolgate', 'node_repl', 'cua_repl', ...(options.keepIds || [])]);
+  const disabledIds = [];
+
+  if (options.solo) {
+    // Parse `[mcp_servers.<name>]` section ranges
+    const sections = [];
+    let cur = null;
+    for (let i = 0; i < lines.length; i++) {
+      const trimmed = lines[i].trim();
+      const hdr = trimmed.match(/^\[([^\]]+)\]$/);
+      if (hdr) {
+        if (cur) {
+          cur.end = i - 1;
+          sections.push(cur);
+          cur = null;
+        }
+        const m = hdr[1].trim().match(/^mcp_servers\.(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_-]+))$/);
+        if (m) {
+          cur = { name: m[1] || m[2] || m[3], start: i, end: i };
+        }
+      }
+    }
+    if (cur) {
+      cur.end = lines.length - 1;
+      sections.push(cur);
+    }
+
+    // Mutate bottom-to-top so line numbers remain stable
+    for (let s = sections.length - 1; s >= 0; s--) {
+      const sec = sections[s];
+      if (keepSet.has(sec.name)) continue;
+
+      let enabledLineIdx = -1;
+      let alreadyFalse = false;
+      for (let i = sec.start + 1; i <= sec.end; i++) {
+        if (/^\s*enabled\s*=/.test(lines[i])) {
+          enabledLineIdx = i;
+          alreadyFalse = /^\s*enabled\s*=\s*false\b/i.test(lines[i]);
+          break;
+        }
+      }
+      if (alreadyFalse) continue;
+      if (enabledLineIdx >= 0) {
+        lines[enabledLineIdx] = 'enabled = false';
+      } else {
+        let insertAfter = sec.end;
+        while (insertAfter > sec.start && (!lines[insertAfter].trim() || lines[insertAfter].trim().startsWith('#'))) {
+          insertAfter--;
+        }
+        lines.splice(insertAfter + 1, 0, 'enabled = false');
+      }
+      disabledIds.push(sec.name);
+    }
+  }
+
+  let updated = lines.join('\n');
+  const already = /\[mcp_servers\.toolgate\]/.test(updated);
   if (!already) {
     const snippet = generateSnippets(options).codex;
-    raw = `${raw.trimEnd()}\n\n# === ToolGate Universal Dynamic MCP Router ===\n${snippet}\n`;
-    fs.writeFileSync(filePath, raw, 'utf8');
+    updated = `${updated.trimEnd()}\n\n# === ToolGate Universal Dynamic MCP Router ===\n${snippet}\n`;
   }
-  return { target: 'codex', filePath, backupPath, addedToolGate: !already };
+  fs.writeFileSync(filePath, updated, 'utf8');
+  return { target: 'codex', filePath, backupPath, addedToolGate: !already, disabledIds };
 }
