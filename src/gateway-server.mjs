@@ -38,17 +38,36 @@ const SUPPORTED_PROTOCOL_VERSIONS = new Set([
   '2025-11-25',
 ]);
 
-function buildMetaTools(mode) {
+function buildDynamicServerRoster(catalog) {
+  const servers = catalog?.servers || {};
+  const entries = Object.entries(servers)
+    .filter(([, s]) => s && s.enabled !== false && (s.toolCount || 0) > 0)
+    .sort((a, b) => (b[1].toolCount || 0) - (a[1].toolCount || 0));
+  if (entries.length === 0) return '';
+  const summary = entries
+    .map(([name, s]) => {
+      const topGrps = (s.groups || [])
+        .slice(0, 3)
+        .map((g) => g.group)
+        .join('/');
+      return `${name}(${s.toolCount}${topGrps ? ':' + topGrps : ''})`;
+    })
+    .join(', ');
+  return ` Available gated servers [${entries.length}, ALL closed until opened]: ${summary}.`;
+}
+
+function buildMetaTools(mode, catalog = null) {
+  const roster = buildDynamicServerRoster(catalog);
   const callDesc =
     mode === 'proxy'
       ? 'Invoke an opened backend MCP tool (format "server:tool_name"). Use schemas returned by tool_open or tool_inspect.'
-      : 'Invoke any backend MCP tool directly (format "server:tool_name"). Use as fallback when the host client has not refreshed native tools after tool_open, or for one-off calls.';
+      : 'Invoke any backend MCP tool directly (format "server:tool_name"). Safe to call immediately right after tool_open or whenever the host client has not refreshed its native tool list yet.';
 
   return [
     {
       name: 'tool_catalog',
       description:
-        'List all available backend MCP servers, capability groups, tool counts, token costs, and currently open tools. Call at task start or when stuck to see what capabilities exist.',
+        `List all available backend MCP servers, capability groups, tool counts, token costs, and currently open tools.${roster}`,
       inputSchema: {
         type: 'object',
         properties: {
@@ -66,21 +85,21 @@ function buildMetaTools(mode) {
     {
       name: 'tool_search',
       description:
-        'Search all indexed MCP tools (Chinese or English keywords or task intent) across all servers without booting them. ALWAYS call this before starting domain work—and again whenever progress gets stuck—then open only the needed tools via tool_open.',
+        `MANDATORY FIRST STEP before shell/adb/script workarounds: search all gated MCP tools (Chinese or English keywords/intent) offline in <5ms, then open ONLY the minimal set via tool_open(replace=true). Re-search when stuck. NEVER guess adb coordinates or hand-roll scripts when a dedicated MCP server exists here!${roster}`,
       inputSchema: {
         type: 'object',
         properties: {
           query: {
             type: 'string',
-            description: 'Task intent or 2-6 keywords in Chinese or English (e.g. "反编译APK 查签名", "open binary pseudocode xrefs", "powerpoint chart").',
+            description: 'Task intent or 2-6 keywords in Chinese or English (e.g. "android UI点击 截图", "反编译APK 查类", "open binary pseudocode xrefs").',
           },
           server: {
             type: 'string',
-            description: 'Optional server name filter (e.g. "rea", "jadx_mcp", "ida").',
+            description: 'Optional server name filter (e.g. "android_root", "rea", "jadx_mcp", "ida").',
           },
           group: {
             type: 'string',
-            description: 'Optional capability group filter (e.g. "rea/native-static" or "android-static").',
+            description: 'Optional capability group filter (e.g. "rea/native-static" or "android_root/ui-interact").',
           },
           top_k: {
             type: 'integer',
@@ -93,7 +112,7 @@ function buildMetaTools(mode) {
     {
       name: 'tool_open',
       description:
-        'Open ONLY the specific tools/groups needed for the current task (and close all others when replace=true). At task start, pass replace=true to keep context minimal; when stuck mid-task, pass replace=false to add newly discovered tools.',
+        'Open ONLY the specific tools/groups needed for the current task (pass replace=true at task start to close all others; replace=false when expanding while stuck). Opened tools mount under THIS gateway prefix (e.g. mcp__toolgate__<server>__<tool>), NOT mcp__<server>__<tool>; you can also invoke them immediately via tool_call(tool="server:name", arguments={...}).',
       inputSchema: {
         type: 'object',
         properties: {
@@ -238,7 +257,7 @@ export class ToolGateServer {
     // If wrapping a single server, restrict visibility to that server only
     this.allowedServers = this.wrapServer ? new Set([this.wrapServer]) : null;
 
-    this.metaTools = buildMetaTools(this.settings.mode);
+    this.metaTools = buildMetaTools(this.settings.mode, this._getFilteredCatalog());
     this.metaToolNames = new Set(this.metaTools.map((t) => t.name));
     this.metaTokens = this.metaTools.reduce((sum, t) => sum + estimateToolTokens(t).tokens, 0);
 
@@ -246,6 +265,24 @@ export class ToolGateServer {
     this.activeTools = new Map();
     // Reverse lookup: exposedName -> canonicalKey
     this.exposedIndex = new Map();
+    // Track which servers already had their server instructions surfaced to the model
+    this.surfacedServerInstructions = new Set();
+
+    // Optional pre-opened core tools from settings.defaultOpenTools
+    for (const ref of coerceStringArray(this.settings.defaultOpenTools)) {
+      const hit = this.catalogManager.resolveToolRef(ref);
+      if (!hit || hit.ambiguous) continue;
+      if (this.allowedServers && !this.allowedServers.has(hit.server)) continue;
+      const key = makeToolKey(hit.server, hit.tool.name);
+      const exposedName = hit.tool.exposedName || makeExposedName(hit.server, hit.tool.name);
+      this.activeTools.set(key, {
+        server: hit.server,
+        tool: hit.tool,
+        exposedName,
+        openedAt: new Date().toISOString(),
+      });
+      this.exposedIndex.set(exposedName, key);
+    }
 
     // Session metrics
     this.sessionStartedAt = new Date().toISOString();
@@ -718,6 +755,23 @@ export class ToolGateServer {
 
     const changed = openedNow.length > 0 || closed.length > 0;
     const listChangedSent = changed ? this._emitToolsListChanged() : false;
+    // Brief settle window so host MCP clients (e.g. DSH) finish their async tools/list
+    // refresh BEFORE the agent's very next turn begins — prevents 1-turn stale-list errors!
+    const settleMs = Number(this.settings.listChangedSettleMs ?? 65);
+    if (listChangedSent && settleMs > 0) {
+      await new Promise((r) => setTimeout(r, settleMs));
+    }
+
+    // Collect newly opened backend server instructions (first time each server is opened)
+    const serverInstructions = {};
+    for (const sName of touchedServers) {
+      if (this.surfacedServerInstructions.has(sName)) continue;
+      const inst = this.catalogManager.catalog.servers[sName]?.instructions;
+      if (inst && inst.trim()) {
+        serverInstructions[sName] = inst.trim().slice(0, 1800);
+        this.surfacedServerInstructions.add(sName);
+      }
+    }
 
     // Optional warm-up of backend processes
     const warmStatus = {};
@@ -748,10 +802,11 @@ export class ToolGateServer {
         const e = this.activeTools.get(k);
         return {
           tool: k,
-          nativeName: this.settings.mode === 'dynamic' ? e.exposedName : null,
+          exposedRawName: this.settings.mode === 'dynamic' ? e.exposedName : null,
+          hostToolNameExample: this.settings.mode === 'dynamic' ? `mcp__toolgate__${e.exposedName}` : null,
           params: formatParamSignature(e.tool.inputSchema, 12),
           required: e.tool.inputSchema?.required || [],
-          summary: truncate(e.tool.description, 160),
+          summary: truncate(e.tool.description, 220),
         };
       });
 
@@ -767,13 +822,14 @@ export class ToolGateServer {
       ambiguous,
       skippedDueToCap: skippedCap.length > 0 ? { limit: cap, tools: skippedCap } : undefined,
       workflowHints,
+      serverInstructions: Object.keys(serverInstructions).length > 0 ? serverInstructions : undefined,
       warmStatus: warm ? warmStatus : undefined,
       toolsListNotificationSent: listChangedSent,
       budget: this._computeBudget(),
       specs: openSpecs,
       usageNote:
         this.settings.mode === 'dynamic'
-          ? 'Opened tools are now active in your native tool list (or callable immediately via tool_call(tool="server:name", arguments={...}) if your client does not auto-refresh).'
+          ? 'IMPORTANT: Opened native tools are prefixed by THIS gateway (e.g. mcp__toolgate__<server>__<tool>), NOT mcp__<server>__<tool>. You can call the newly exposed mcp__toolgate__... tool directly OR invoke tool_call(tool="server:name", arguments={...}) unambiguously.'
           : 'Call any opened tool via tool_call(tool="server:name", arguments={...}). Call tool_inspect(tools=[...]) if you need full nested JSON schemas.',
     };
   }
@@ -830,6 +886,10 @@ export class ToolGateServer {
     }
 
     const listChangedSent = closed.length > 0 ? this._emitToolsListChanged() : false;
+    const settleMs = Number(this.settings.listChangedSettleMs ?? 65);
+    if (listChangedSent && settleMs > 0) {
+      await new Promise((r) => setTimeout(r, settleMs));
+    }
     this._recordEvent('close', { closed: closed.length, remainingOpen: this.activeTools.size });
 
     return {

@@ -23,8 +23,12 @@ export const DEFAULT_SETTINGS = {
   sanitizeSchemas: true,
   /** Collapse anyOf/oneOf nullable unions when sanitizing schemas. */
   flattenUnions: true,
-  /** Optional description cap (chars) when exposing backend tools; 0 = unlimited. */
-  maxDescriptionChars: 420,
+  /** Optional description cap (chars) when exposing backend tools; 0 = preserve full description (recommended). */
+  maxDescriptionChars: 0,
+  /** Optional list of canonical tool keys (e.g. ["android_root:get_ui_tree"]) to pre-open at startup. */
+  defaultOpenTools: [],
+  /** Brief settle delay (ms) after emitting notifications/tools/list_changed before returning tool_open/close. */
+  listChangedSettleMs: 65,
   /** Idle timeout (ms) before shutting down unused backend child processes (0 = never). */
   idleTimeoutMs: 600_000,
   /** Default call timeout (ms) forwarded to backend MCP servers. */
@@ -103,5 +107,12 @@ export const DEFAULT_PREREQUISITE_RULES = [
     matchNameRegex: '^(debugger_|load_tool_group)',
     requireTools: ['list_instances', 'connect_instance'],
     hint: 'Ghidra MCP requires connecting to a running Ghidra instance first.',
+  },
+  {
+    id: 'android-root-ui-perceive',
+    server: 'android_root',
+    matchNameRegex: '^(tap_element|element_action|input_text|swipe_screen|batch_ui_actions)$',
+    requireTools: ['get_ui_tree', 'find_elements', 'screenshot_annotated'],
+    hint: 'Always inspect UI with `get_ui_tree` / `find_elements` / `screenshot_annotated` before tapping — never guess raw adb coordinates.',
   },
 ];
