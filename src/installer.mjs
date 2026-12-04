@@ -129,14 +129,19 @@ When starting a completely unrelated task in the same conversation, call \`tool_
 `;
 }
 
+export function resolveDshHome() {
+  return process.env.DSH_HOME ? path.resolve(process.env.DSH_HOME) : path.join(getHomeDir(), '.dsh');
+}
+
 /**
  * Install portable `toolgate-router/SKILL.md` to discovered agent skill folders.
  */
 export function installPortableSkill(targets = ['agents']) {
   const home = getHomeDir();
+  const dshHome = resolveDshHome();
   const dirMap = {
     agents: path.join(home, '.agents', 'skills', 'toolgate-router'),
-    dsh: path.join(home, '.dsh', 'skills', 'toolgate-router'),
+    dsh: path.join(dshHome, 'skills', 'toolgate-router'),
     antigravity: path.join(home, '.gemini', 'config', 'skills', 'toolgate-router'),
     codex: path.join(home, '.codex', 'skills', 'toolgate-router'),
     claude: path.join(home, '.claude', 'skills', 'toolgate-router'),
@@ -176,8 +181,8 @@ function backupHostFile(filePath, backupDir, tag) {
  * sole MCP gateway and raw heavy schemas stop bloating context.
  */
 export function applyInstallDsh(profile = 'web', options = {}) {
-  const home = getHomeDir();
-  const filePath = path.join(home, '.dsh', 'profiles', profile, 'cordis.patch.yml');
+  const dshHome = resolveDshHome();
+  const filePath = path.join(dshHome, 'profiles', profile, 'cordis.patch.yml');
   if (!fs.existsSync(filePath)) {
     throw new Error(`DSH profile config not found: ${filePath}`);
   }

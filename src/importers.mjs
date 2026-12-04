@@ -418,12 +418,13 @@ export function importFromTarget(target = 'all', customFile = null) {
         }
       }
     }
+    const dshHome = process.env.DSH_HOME ? path.resolve(process.env.DSH_HOME) : path.join(home, '.dsh');
     if (want('dsh') || want('dsh-tauri')) {
-      const p = path.join(home, '.dsh', 'profiles', 'tauri', 'cordis.patch.yml');
+      const p = path.join(dshHome, 'profiles', 'tauri', 'cordis.patch.yml');
       if (fs.existsSync(p)) discovered.push({ source: p, servers: parseDshCordisYaml(p) });
     }
     if (want('dsh') || want('dsh-web')) {
-      const p = path.join(home, '.dsh', 'profiles', 'web', 'cordis.patch.yml');
+      const p = path.join(dshHome, 'profiles', 'web', 'cordis.patch.yml');
       if (fs.existsSync(p)) discovered.push({ source: p, servers: parseDshCordisYaml(p) });
     }
   }
