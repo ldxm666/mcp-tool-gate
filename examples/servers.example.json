@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "servers": {
+    "rea": {
+      "transport": "stdio",
+      "enabled": true,
+      "command": "node",
+      "args": ["/path/to/rea-agents/scripts/rea.mjs", "mcp"],
+      "env": {
+        "REA_MCP_INPUT_SCHEMA_PROFILE": "compact",
+        "REA_LOG_LEVEL": "warn"
+      },
+      "toolCallTimeoutMs": 600000
+    },
+    "filesystem": {
+      "transport": "stdio",
+      "enabled": true,
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/path/to/workspace"]
+    },
+    "remote_http_example": {
+      "transport": "streamable-http",
+      "enabled": false,
+      "url": "http://127.0.0.1:8080/mcp",
+      "headers": {
+        "Authorization": "Bearer YOUR_TOKEN"
+      },
+      "toolCallTimeoutMs": 60000
+    }
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "name": "mcp-tool-gate",
+  "version": "1.0.0",
+  "description": "Universal, agent-agnostic dynamic MCP Tool Gate & Lazy Router — slashes 100K–250K tool-schema context bloat down to ~1K tokens with offline bilingual search, minimal on-demand tool opening, and automatic re-discovery when stuck.",
+  "type": "module",
+  "author": "ldxm666",
+  "license": "MIT",
+  "homepage": "https://github.com/ldxm666/mcp-tool-gate",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ldxm666/mcp-tool-gate.git"
+  },
+  "bugs": {
+    "url": "https://github.com/ldxm666/mcp-tool-gate/issues"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "ai-agent",
+    "tool-router",
+    "lazy-loading",
+    "token-optimization",
+    "context-window",
+    "claude-code",
+    "codex",
+    "cursor",
+    "deepseek-harness",
+    "antigravity"
+  ],
+  "bin": {
+    "toolgate": "./bin/toolgate.mjs",
+    "mcp-tool-gate": "./bin/toolgate.mjs"
+  },
+  "scripts": {
+    "serve": "node ./bin/toolgate.mjs serve",
+    "sync": "node ./bin/toolgate.mjs sync",
+    "import": "node ./bin/toolgate.mjs import all",
+    "stats": "node ./bin/toolgate.mjs stats",
+    "ui": "node ./bin/toolgate.mjs ui",
+    "test": "node --test ./test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

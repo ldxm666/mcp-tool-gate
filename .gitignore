@@ -1,0 +1,9 @@
+# Local machine-specific imported configs, cached catalogs, session state, and backups
+data/
+*.log
+*.bak
+.env
+.env.*
+node_modules/
+.DS_Store
+Thumbs.db
